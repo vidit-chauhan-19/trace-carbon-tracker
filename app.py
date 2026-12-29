@@ -13,8 +13,7 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
 APP_DIR = Path(__file__).resolve().parent
-VOLUME_PATH = os.environ.get("RAILWAY_VOLUME_MOUNT_PATH")
-DB_PATH = Path(os.environ.get("TRACE_DB_PATH") or (Path(VOLUME_PATH) / "trace_records.sqlite3" if VOLUME_PATH else APP_DIR / "trace_records.sqlite3"))
+DB_PATH = Path(os.environ.get("TRACE_DB_PATH") or (APP_DIR / "trace_records.sqlite3"))
 WEB_PATH = APP_DIR / "index.html"
 
 # Transparent, editable starting assumptions. These are broad estimates, not device measurements.
@@ -38,11 +37,17 @@ def init_db() -> None:
                 record_date TEXT PRIMARY KEY,
                 instagram_hours REAL NOT NULL CHECK(instagram_hours BETWEEN 0 AND 24),
                 youtube_hours REAL NOT NULL CHECK(youtube_hours BETWEEN 0 AND 24),
+                facebook_hours REAL NOT NULL DEFAULT 0 CHECK(facebook_hours BETWEEN 0 AND 24),
+                snapchat_hours REAL NOT NULL DEFAULT 0 CHECK(snapchat_hours BETWEEN 0 AND 24),
+                reddit_hours REAL NOT NULL DEFAULT 0 CHECK(reddit_hours BETWEEN 0 AND 24),
                 ai_prompts INTEGER NOT NULL CHECK(ai_prompts BETWEEN 0 AND 100000),
                 google_searches INTEGER NOT NULL CHECK(google_searches BETWEEN 0 AND 100000),
                 grid_intensity REAL NOT NULL CHECK(grid_intensity BETWEEN 0 AND 2000),
                 instagram_g REAL NOT NULL,
                 youtube_g REAL NOT NULL,
+                facebook_g REAL NOT NULL DEFAULT 0,
+                snapchat_g REAL NOT NULL DEFAULT 0,
+                reddit_g REAL NOT NULL DEFAULT 0,
                 ai_g REAL NOT NULL,
                 search_g REAL NOT NULL,
                 total_g REAL NOT NULL,
@@ -51,19 +56,29 @@ def init_db() -> None:
                 updated_at TEXT NOT NULL
             )
         """)
+        columns = {row[1] for row in db.execute("PRAGMA table_info(daily_records)")}
+        for name, sql_type in (("facebook_hours", "REAL NOT NULL DEFAULT 0"), ("snapchat_hours", "REAL NOT NULL DEFAULT 0"), ("reddit_hours", "REAL NOT NULL DEFAULT 0"), ("facebook_g", "REAL NOT NULL DEFAULT 0"), ("snapchat_g", "REAL NOT NULL DEFAULT 0"), ("reddit_g", "REAL NOT NULL DEFAULT 0")):
+            if name not in columns:
+                db.execute(f"ALTER TABLE daily_records ADD COLUMN {name} {sql_type}")
 
 
 def estimate(data: dict) -> dict:
     instagram_g = data["instagram_hours"] * VIDEO_G_PER_HOUR
     youtube_g = data["youtube_hours"] * VIDEO_G_PER_HOUR
+    facebook_g = data["facebook_hours"] * VIDEO_G_PER_HOUR
+    snapchat_g = data["snapchat_hours"] * VIDEO_G_PER_HOUR
+    reddit_g = data["reddit_hours"] * VIDEO_G_PER_HOUR
     ai_g = data["ai_prompts"] * AI_TEXT_WH * data["grid_intensity"] / 1000
     search_g = data["google_searches"] * SEARCH_WH * data["grid_intensity"] / 1000
     return {
         "instagram_g": round(instagram_g, 4),
         "youtube_g": round(youtube_g, 4),
+        "facebook_g": round(facebook_g, 4),
+        "snapchat_g": round(snapchat_g, 4),
+        "reddit_g": round(reddit_g, 4),
         "ai_g": round(ai_g, 4),
         "search_g": round(search_g, 4),
-        "total_g": round(instagram_g + youtube_g + ai_g + search_g, 4),
+        "total_g": round(instagram_g + youtube_g + facebook_g + snapchat_g + reddit_g + ai_g + search_g, 4),
     }
 
 
@@ -199,17 +214,20 @@ class Handler(BaseHTTPRequestHandler):
             values = {
                 "instagram_hours": finite_number("instagram_hours"),
                 "youtube_hours": finite_number("youtube_hours"),
+                "facebook_hours": finite_number("facebook_hours"),
+                "snapchat_hours": finite_number("snapchat_hours"),
+                "reddit_hours": finite_number("reddit_hours"),
                 "ai_prompts": whole_number("ai_prompts"),
                 "google_searches": whole_number("google_searches"),
                 "grid_intensity": finite_number("grid_intensity", 400),
             }
-            for name in ("instagram_hours", "youtube_hours", "grid_intensity"):
+            for name in ("instagram_hours", "youtube_hours", "facebook_hours", "snapchat_hours", "reddit_hours", "grid_intensity"):
                 if not 0 <= values[name] <= (2000 if name == "grid_intensity" else 24):
                     raise ValueError(f"{name.replace('_', ' ').capitalize()} is outside the allowed range.")
             for name in ("ai_prompts", "google_searches"):
                 if not 0 <= values[name] <= 100000:
                     raise ValueError(f"{name.replace('_', ' ').capitalize()} must be between 0 and 100,000.")
-            if any(isinstance(raw.get(n), bool) for n in ("instagram_hours", "youtube_hours", "ai_prompts", "google_searches", "grid_intensity")):
+            if any(isinstance(raw.get(n), bool) for n in ("instagram_hours", "youtube_hours", "facebook_hours", "snapchat_hours", "reddit_hours", "ai_prompts", "google_searches", "grid_intensity")):
                 raise ValueError("Enter numbers for each activity.")
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             self.send_json({"error": str(exc) or "Check the values and try again."}, 400)
@@ -220,27 +238,29 @@ class Handler(BaseHTTPRequestHandler):
         with connect_db() as db:
             db.execute("""
                 INSERT INTO daily_records (
-                    record_date, instagram_hours, youtube_hours, ai_prompts, google_searches,
-                    grid_intensity, instagram_g, youtube_g, ai_g, search_g, total_g,
+                    record_date, instagram_hours, youtube_hours, facebook_hours, snapchat_hours, reddit_hours, ai_prompts, google_searches,
+                    grid_intensity, instagram_g, youtube_g, facebook_g, snapchat_g, reddit_g, ai_g, search_g, total_g,
                     estimate_version, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
                 ON CONFLICT(record_date) DO UPDATE SET
                     instagram_hours=excluded.instagram_hours,
                     youtube_hours=excluded.youtube_hours,
+                    facebook_hours=excluded.facebook_hours, snapchat_hours=excluded.snapchat_hours, reddit_hours=excluded.reddit_hours,
                     ai_prompts=excluded.ai_prompts,
                     google_searches=excluded.google_searches,
                     grid_intensity=excluded.grid_intensity,
                     instagram_g=excluded.instagram_g,
                     youtube_g=excluded.youtube_g,
+                    facebook_g=excluded.facebook_g, snapchat_g=excluded.snapchat_g, reddit_g=excluded.reddit_g,
                     ai_g=excluded.ai_g,
                     search_g=excluded.search_g,
                     total_g=excluded.total_g,
                     estimate_version=excluded.estimate_version,
                     updated_at=excluded.updated_at
             """, (
-                day.isoformat(), values["instagram_hours"], values["youtube_hours"],
+                day.isoformat(), values["instagram_hours"], values["youtube_hours"], values["facebook_hours"], values["snapchat_hours"], values["reddit_hours"],
                 values["ai_prompts"], values["google_searches"], values["grid_intensity"],
-                totals["instagram_g"], totals["youtube_g"], totals["ai_g"], totals["search_g"],
+                totals["instagram_g"], totals["youtube_g"], totals["facebook_g"], totals["snapchat_g"], totals["reddit_g"], totals["ai_g"], totals["search_g"],
                 totals["total_g"], now, now,
             ))
             row = db.execute("SELECT * FROM daily_records WHERE record_date=?", (day.isoformat(),)).fetchone()
@@ -252,7 +272,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1, local computer only).")
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")), help="Port (default: 8765).")
     args = parser.parse_args()
-    if args.host not in ("127.0.0.1", "localhost", "::1") and not (os.environ.get("TRACE_USERNAME") and os.environ.get("TRACE_PASSWORD")):
+    if args.host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0") and not (os.environ.get("TRACE_USERNAME") and os.environ.get("TRACE_PASSWORD")):
         raise SystemExit("Set TRACE_USERNAME and TRACE_PASSWORD before binding Trace to a network interface.")
     init_db()
     server = ThreadingHTTPServer((args.host, args.port), Handler)
@@ -269,4 +289,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

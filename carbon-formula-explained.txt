@@ -1,0 +1,36 @@
+TRACE CARBON TRACKER - SIMPLE FORMULA EXPLANATION
+
+Trace estimates how much carbon pollution may be linked to your daily app use. You enter your app hours, AI prompt count, Google search count, and electricity grid intensity. The app does not measure your phone automatically.
+
+HOW THE ESTIMATE WORKS
+
+1. Social and video apps
+For Instagram, YouTube, Facebook, Snapchat, and Reddit, Trace uses the same rough estimate:
+
+App emissions = hours used x 55 grams of CO2e per hour
+
+2. AI prompts
+Trace assumes one text prompt uses 0.24 watt-hours of electricity:
+
+AI emissions = number of prompts x 0.24 x grid intensity / 1000
+
+3. Google searches
+Trace assumes one search uses 0.30 watt-hours of electricity:
+
+Search emissions = number of searches x 0.30 x grid intensity / 1000
+
+Grid intensity means how much carbon pollution is linked to making electricity in your area. It is entered in grams of CO2e per kilowatt-hour.
+
+4. Daily total
+Trace adds the app, AI, and search estimates together to show one daily total in grams of CO2e.
+
+EXAMPLE
+If you use social/video apps for 2 hours, send 10 AI prompts, make 20 Google searches, and set grid intensity to 400 g CO2e/kWh:
+
+Apps: 2 x 55 = 110 g
+AI: 10 x 0.24 x 400 / 1000 = 0.96 g
+Searches: 20 x 0.30 x 400 / 1000 = 2.4 g
+Estimated total: 113.36 g CO2e
+
+PLEASE NOTE
+These are estimates, not measurements from your phone. The 0.24 Wh AI figure is based on a Google study of median Gemini text prompts, so other AI services and longer prompts may use different amounts. The 0.30 Wh search figure is an older estimate. The 55 g per hour app figure is a broad proxy and is not individually measured for each app. The estimate covers digital activity operation; it does not include making or disposing of the phone.
